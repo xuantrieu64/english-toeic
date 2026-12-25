@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TOEIC Master — Ôn & Học Thuộc Đáp Án 7 Parts</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="css/style.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+
+      <aside id="sidebar" class="sidebar" aria-label="Menu điều hướng TOEIC">
+        <div class="sidebar-header">
+          <div class="brand">
+            <span class="brand-icon">T</span>
+            <div class="brand-text">
+              <span class="brand-name">TOEIC Master</span>
+              <span class="brand-tagline">Ôn &amp; Học Thuộc Đáp Án</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            id="sidebar-close-btn"
+            class="sidebar-close-btn"
+            aria-label="Đóng menu"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+
+        <nav id="sidebar-nav" class="sidebar-nav"></nav>
+      </aside>
+
+      <div class="main-wrapper">
+        <header class="topbar">
+          <div class="topbar-left">
+            <button
+              type="button"
+              id="menu-btn"
+              class="menu-btn"
+              aria-label="Mở menu"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="3" y1="12" x2="21" y2="12"></line>
+                <line x1="3" y1="6" x2="21" y2="6"></line>
+                <line x1="3" y1="18" x2="21" y2="18"></line>
+              </svg>
+            </button>
+            <div id="breadcrumb" class="breadcrumb"></div>
+          </div>
+
+          <div class="topbar-actions">
+            <button
+              type="button"
+              class="btn btn-outline btn-sm"
+              data-action="select-practice"
+              data-part="1"
+              data-practice="part1-practice-1"
+            >
+              Part 1 • P1
+            </button>
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              data-action="select-practice"
+              data-part="5"
+              data-practice="part5-practice-1"
+            >
+              Part 5 • P1
+            </button>
+          </div>
+        </header>
+
+        <main id="main-content" class="content"></main>
+      </div>
+    </div>
+
+    <script src="js/data.js"></script>
+    <script src="js/app.js"></script>
+  </body>
+</html>
