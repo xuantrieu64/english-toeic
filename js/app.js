@@ -1014,13 +1014,6 @@
         ? `<span class="tag warning">Vercel Memory (tạm thời)</span>`
         : `<span class="tag">Local Browser</span>`;
 
-    const noticeHtml =
-      state.devicesSource === 'vercel-memory'
-        ? `<div class="devices-notice">
-             <strong>Lưu ý lưu trữ trên Vercel:</strong> Hệ thống đang ghi nhận IP &amp; thiết bị trực tiếp trên Serverless Function. Để lịch sử truy cập không bị reset khi Vercel tự ngủ sau thời gian không hoạt động, bạn có thể gắn thêm <strong>Upstash Redis / Vercel KV</strong> miễn phí (<code>KV_REST_API_URL</code> &amp; <code>KV_REST_API_TOKEN</code>) trong Environment Variables của Vercel.
-           </div>`
-        : '';
-
     const rowsHtml = state.devicesLoading
       ? `<tr><td colspan="4" style="text-align:center; padding:28px; color:var(--text-light);">Đang tải danh sách thiết bị...</td></tr>`
       : filtered.length === 0
@@ -1075,7 +1068,6 @@
         </div>
       </div>
 
-      ${noticeHtml}
 
       <div class="devices-table-card">
         <div class="devices-table-scroll">
