@@ -286,7 +286,9 @@
   }
 
   // DOM Elements
+  const appShellEl = document.querySelector('.app-shell');
   const sidebarEl = document.getElementById('sidebar');
+  const brandEl = document.querySelector('.brand');
   const backdropEl = document.getElementById('sidebar-backdrop');
   const sidebarNavEl = document.getElementById('sidebar-nav');
   const breadcrumbEl = document.getElementById('breadcrumb');
@@ -294,6 +296,63 @@
   const mainContentEl = document.getElementById('main-content');
   const menuBtnEl = document.getElementById('menu-btn');
   const closeSidebarBtnEl = document.getElementById('sidebar-close-btn');
+
+  function isAdminRoute() {
+    const p = window.location.pathname.replace(/\/+$/, '');
+    return p === '/admin' || window.location.hash === '#admin';
+  }
+
+  function exitAdminUrl() {
+    if (window.location.protocol.startsWith('http') && window.location.pathname === '/admin') {
+      window.history.replaceState(null, '', '/');
+    } else if (window.location.hash === '#admin') {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+  }
+
+  function openAdminPortal() {
+    state.view = state.adminAuth ? 'devices' : 'login';
+    state.loginError = '';
+    toggleMobileMenu(false);
+    if (!isAdminRoute() && window.location.protocol.startsWith('http')) {
+      window.history.replaceState(null, '', '#admin');
+    }
+    render();
+    if (state.view === 'devices') fetchDeviceLogs();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  // Trigger bí mật: chạm 5 lần liên tiếp vào logo hoặc thanh tiêu đề (dùng được trên cả điện thoại & PC)
+  let secretTapCount = 0;
+  let secretTapTimer = null;
+  function handleSecretTap() {
+    secretTapCount += 1;
+    clearTimeout(secretTapTimer);
+    secretTapTimer = setTimeout(() => {
+      secretTapCount = 0;
+    }, 1800);
+    if (secretTapCount >= 5) {
+      secretTapCount = 0;
+      openAdminPortal();
+    }
+  }
+
+  if (brandEl) brandEl.addEventListener('click', handleSecretTap);
+  if (breadcrumbEl) breadcrumbEl.addEventListener('click', handleSecretTap);
+
+  // Phím tắt bí mật trên máy tính: Ctrl + Shift + A
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey && e.shiftKey && e.key && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      openAdminPortal();
+    }
+  });
+
+  window.addEventListener('hashchange', () => {
+    if (window.location.hash === '#admin') {
+      openAdminPortal();
+    }
+  });
 
   function toggleMobileMenu(force) {
     state.mobileMenuOpen = typeof force === 'boolean' ? force : !state.mobileMenuOpen;
@@ -382,19 +441,23 @@
 
   function renderTopbarActions() {
     if (!topbarActionsEl) return;
-    if (state.adminAuth) {
+    const isAdminView = state.view === 'login' || state.view === 'devices';
+    // Trang ôn tiếng Anh công khai hoàn toàn không hiện nút Login
+    if (!isAdminView) {
+      topbarActionsEl.innerHTML = '';
+      return;
+    }
+
+    if (state.view === 'devices' && state.adminAuth) {
       topbarActionsEl.innerHTML = `
-        <button type="button" class="btn ${state.view === 'devices' ? 'btn-primary' : 'btn-outline'} btn-sm" data-action="open-devices">
-          🖥 Thiết bị truy cập
-        </button>
-        <button type="button" class="btn btn-outline btn-sm" data-action="logout">
+        <button type="button" class="btn btn-warning-soft btn-sm" data-action="logout">
           Đăng xuất
         </button>
       `;
     } else {
       topbarActionsEl.innerHTML = `
-        <button type="button" class="btn btn-primary btn-sm" data-action="open-login">
-          🔐 Login
+        <button type="button" class="btn btn-outline btn-sm" data-action="go-home">
+          ← Trang ôn TOEIC
         </button>
       `;
     }
@@ -406,11 +469,23 @@
       return;
     }
     if (state.view === 'login') {
-      breadcrumbEl.innerHTML = `<span>Hệ thống</span> <span>/</span> <strong>Đăng nhập quản trị</strong>`;
+      breadcrumbEl.innerHTML = `
+        <span class="admin-brand-badge">
+          <span class="brand-icon" style="width:28px;height:28px;font-size:0.82rem;border-radius:8px;">T</span>
+          Admin Portal
+          <span class="admin-brand-tag">Đăng nhập</span>
+        </span>
+      `;
       return;
     }
     if (state.view === 'devices') {
-      breadcrumbEl.innerHTML = `<span>Quản trị</span> <span>/</span> <strong>Danh sách thiết bị truy cập</strong>`;
+      breadcrumbEl.innerHTML = `
+        <span class="admin-brand-badge">
+          <span class="brand-icon" style="width:28px;height:28px;font-size:0.82rem;border-radius:8px;">T</span>
+          Admin Portal
+          <span class="admin-brand-tag">Thiết bị truy cập</span>
+        </span>
+      `;
       return;
     }
     const found = findPartAndPractice(state.activePracticeId);
@@ -1021,7 +1096,14 @@
   }
 
   function render() {
-    renderSidebar();
+    const isAdminView = state.view === 'login' || state.view === 'devices';
+    if (appShellEl) {
+      appShellEl.classList.toggle('admin-mode', isAdminView);
+    }
+
+    if (!isAdminView) {
+      renderSidebar();
+    }
     renderTopbarActions();
     renderBreadcrumb();
     if (state.view === 'dashboard') {
@@ -1044,32 +1126,9 @@
 
     if (action === 'go-home') {
       state.view = 'dashboard';
+      exitAdminUrl();
       toggleMobileMenu(false);
       render();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-
-    if (action === 'open-login') {
-      state.view = state.adminAuth ? 'devices' : 'login';
-      state.loginError = '';
-      toggleMobileMenu(false);
-      render();
-      if (state.view === 'devices') fetchDeviceLogs();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-
-    if (action === 'open-devices') {
-      if (!state.adminAuth) {
-        state.view = 'login';
-        render();
-        return;
-      }
-      state.view = 'devices';
-      toggleMobileMenu(false);
-      render();
-      fetchDeviceLogs();
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -1079,7 +1138,7 @@
       state.devicesLogs = [];
       state.devicesFetchedOnce = false;
       saveAdminAuth(null);
-      if (state.view === 'devices') state.view = 'dashboard';
+      state.view = 'login';
       render();
       return;
     }
@@ -1352,6 +1411,12 @@
   });
 
   // Initial render & ghi nhận thiết bị truy cập
-  render();
-  recordVisitOncePerSession();
+  if (isAdminRoute()) {
+    state.view = state.adminAuth ? 'devices' : 'login';
+    render();
+    if (state.view === 'devices') fetchDeviceLogs();
+  } else {
+    render();
+    recordVisitOncePerSession();
+  }
 })();
