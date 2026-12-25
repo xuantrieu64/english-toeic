@@ -1,9 +1,14 @@
 (function () {
   const STORAGE_KEY = 'toeic_master_progress_v2';
+  const LOCAL_LOGS_KEY = 'toeic_local_access_logs_v1';
+  const SESSION_LOGGED_KEY = 'toeic_visit_logged_v1';
+  const ADMIN_SESSION_KEY = 'toeic_admin_auth_v1';
+  const FALLBACK_ADMIN_USER = 'trieu-admin';
+  const FALLBACK_ADMIN_PASS = 'Trieu@1234';
   const parts = window.TOEIC_DATA.parts;
 
   const state = {
-    view: 'dashboard', // 'dashboard' | 'practice'
+    view: 'dashboard', // 'dashboard' | 'practice' | 'login' | 'devices'
     activePartNumber: 5,
     activePracticeId: 'part5-practice-1',
     openParts: { 1: true, 3: true, 4: true, 5: true },
@@ -13,8 +18,188 @@
     openExplanations: {}, // { [qid]: boolean } - mặc định ẩn giải thích
     filter: 'all', // 'all' | 'unanswered' | 'wrong' | 'flagged' | 'mastered'
     progress: loadProgress(),
-    mobileMenuOpen: false
+    mobileMenuOpen: false,
+    adminAuth: loadAdminAuth(), // { username, token } | null
+    loginError: '',
+    loginLoading: false,
+    showPassword: false,
+    devicesLogs: [],
+    devicesLoading: false,
+    devicesError: '',
+    devicesSearch: '',
+    devicesSource: 'local', // 'vercel-persistent' | 'vercel-memory' | 'local'
+    devicesFetchedOnce: false
   };
+
+  function loadAdminAuth() {
+    try {
+      const raw = sessionStorage.getItem(ADMIN_SESSION_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function saveAdminAuth(auth) {
+    try {
+      if (auth) sessionStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify(auth));
+      else sessionStorage.removeItem(ADMIN_SESSION_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function detectDeviceName() {
+    const ua = navigator.userAgent || '';
+    let device = 'Desktop / PC';
+    if (/iPhone/i.test(ua)) device = 'iPhone';
+    else if (/iPad/i.test(ua)) device = 'iPad';
+    else if (/Android/i.test(ua)) {
+      const m = ua.match(/Android[^;]*;\s*([^)]+?)(?:\s+Build|\))/i);
+      device = m && m[1] ? `Android (${m[1].trim()})` : 'Điện thoại Android';
+    } else if (/Windows NT/i.test(ua)) device = 'Windows PC';
+    else if (/Macintosh|Mac OS X/i.test(ua)) device = 'MacBook / macOS';
+    else if (/Linux/i.test(ua)) device = 'Linux PC';
+
+    let browser = '';
+    if (/Edg\//i.test(ua)) browser = 'Edge';
+    else if (/OPR\//i.test(ua) || /Opera/i.test(ua)) browser = 'Opera';
+    else if (/Chrome\//i.test(ua) && !/Chromium/i.test(ua)) browser = 'Chrome';
+    else if (/Safari\//i.test(ua) && !/Chrome/i.test(ua)) browser = 'Safari';
+    else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+
+    return browser ? `${device} • ${browser}` : device;
+  }
+
+  function loadLocalLogs() {
+    try {
+      const raw = localStorage.getItem(LOCAL_LOGS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveLocalLog(entry) {
+    try {
+      const logs = loadLocalLogs();
+      logs.unshift(entry);
+      localStorage.setItem(LOCAL_LOGS_KEY, JSON.stringify(logs.slice(0, 200)));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  function formatDateTime(isoStr) {
+    try {
+      const d = new Date(isoStr);
+      return d.toLocaleString('vi-VN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric'
+      });
+    } catch {
+      return isoStr || '';
+    }
+  }
+
+  async function recordVisitOncePerSession() {
+    try {
+      if (sessionStorage.getItem(SESSION_LOGGED_KEY)) return;
+      sessionStorage.setItem(SESSION_LOGGED_KEY, '1');
+    } catch {
+      // Continue even if sessionStorage is unavailable
+    }
+
+    const deviceName = detectDeviceName();
+    const userAgent = navigator.userAgent || '';
+
+    // Nếu chạy trên Vercel/HTTP server có /api/visits -> ghi lên server để lấy IP thật
+    if (window.location.protocol.startsWith('http')) {
+      try {
+        const res = await fetch('/api/visits', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ deviceName })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.entry) saveLocalLog(data.entry);
+          return;
+        }
+      } catch {
+        // Fallback bên dưới nếu chạy static thuần không có /api/visits
+      }
+    }
+
+    let fallbackIp = '127.0.0.1 (Local)';
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2500);
+      const ipRes = await fetch('https://api.ipify.org?format=json', { signal: controller.signal });
+      clearTimeout(timer);
+      if (ipRes.ok) {
+        const ipData = await ipRes.json();
+        if (ipData && ipData.ip) fallbackIp = ipData.ip;
+      }
+    } catch {
+      // Keep local IP fallback
+    }
+
+    saveLocalLog({
+      id: `${Date.now()}`,
+      ip: fallbackIp,
+      deviceName,
+      userAgent,
+      visitedAt: new Date().toISOString()
+    });
+  }
+
+  async function fetchDeviceLogs() {
+    if (!state.adminAuth) return;
+    state.devicesLoading = true;
+    state.devicesError = '';
+    renderDevicesView();
+
+    if (window.location.protocol.startsWith('http')) {
+      try {
+        const res = await fetch('/api/visits', {
+          method: 'GET',
+          headers: { Authorization: `Basic ${state.adminAuth.token}` }
+        });
+        if (res.status === 401) {
+          state.adminAuth = null;
+          saveAdminAuth(null);
+          state.view = 'login';
+          state.loginError = 'Phiên đăng nhập không hợp lệ, vui lòng đăng nhập lại.';
+          state.devicesLoading = false;
+          render();
+          return;
+        }
+        if (res.ok) {
+          const data = await res.json();
+          state.devicesLogs = Array.isArray(data.logs) ? data.logs : [];
+          state.devicesSource = data.persistent ? 'vercel-persistent' : 'vercel-memory';
+          state.devicesLoading = false;
+          state.devicesFetchedOnce = true;
+          renderDevicesView();
+          return;
+        }
+      } catch {
+        // Fallback to localStorage logs
+      }
+    }
+
+    state.devicesLogs = loadLocalLogs();
+    state.devicesSource = 'local';
+    state.devicesLoading = false;
+    state.devicesFetchedOnce = true;
+    renderDevicesView();
+  }
 
   function loadProgress() {
     try {
@@ -105,6 +290,7 @@
   const backdropEl = document.getElementById('sidebar-backdrop');
   const sidebarNavEl = document.getElementById('sidebar-nav');
   const breadcrumbEl = document.getElementById('breadcrumb');
+  const topbarActionsEl = document.getElementById('topbar-actions');
   const mainContentEl = document.getElementById('main-content');
   const menuBtnEl = document.getElementById('menu-btn');
   const closeSidebarBtnEl = document.getElementById('sidebar-close-btn');
@@ -194,9 +380,37 @@
     `;
   }
 
+  function renderTopbarActions() {
+    if (!topbarActionsEl) return;
+    if (state.adminAuth) {
+      topbarActionsEl.innerHTML = `
+        <button type="button" class="btn ${state.view === 'devices' ? 'btn-primary' : 'btn-outline'} btn-sm" data-action="open-devices">
+          🖥 Thiết bị truy cập
+        </button>
+        <button type="button" class="btn btn-outline btn-sm" data-action="logout">
+          Đăng xuất
+        </button>
+      `;
+    } else {
+      topbarActionsEl.innerHTML = `
+        <button type="button" class="btn btn-primary btn-sm" data-action="open-login">
+          🔐 Login
+        </button>
+      `;
+    }
+  }
+
   function renderBreadcrumb() {
     if (state.view === 'dashboard') {
       breadcrumbEl.innerHTML = `<span>Danh mục</span> <span>/</span> <strong>Ôn đáp án TOEIC 7 Parts</strong>`;
+      return;
+    }
+    if (state.view === 'login') {
+      breadcrumbEl.innerHTML = `<span>Hệ thống</span> <span>/</span> <strong>Đăng nhập quản trị</strong>`;
+      return;
+    }
+    if (state.view === 'devices') {
+      breadcrumbEl.innerHTML = `<span>Quản trị</span> <span>/</span> <strong>Danh sách thiết bị truy cập</strong>`;
       return;
     }
     const found = findPartAndPractice(state.activePracticeId);
@@ -633,11 +847,189 @@
     `;
   }
 
+  function renderLoginView() {
+    mainContentEl.innerHTML = `
+      <div class="auth-wrapper">
+        <div class="auth-card">
+          <div class="auth-header">
+            <div class="auth-icon">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+              </svg>
+            </div>
+            <h2>Đăng nhập Quản trị</h2>
+            <p>Đăng nhập để xem danh sách thiết bị đã truy cập ứng dụng</p>
+          </div>
+
+          ${state.loginError ? `<div class="auth-error">${escapeHtml(state.loginError)}</div>` : ''}
+
+          <form id="admin-login-form">
+            <div class="form-group">
+              <label class="form-label" for="login-username">Tên đăng nhập</label>
+              <input
+                type="text"
+                id="login-username"
+                name="username"
+                class="form-input"
+                placeholder="Nhập tên đăng nhập"
+                autocomplete="username"
+                required
+              />
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="login-password">Mật khẩu</label>
+              <div class="form-input-wrap">
+                <input
+                  type="${state.showPassword ? 'text' : 'password'}"
+                  id="login-password"
+                  name="password"
+                  class="form-input"
+                  placeholder="Nhập mật khẩu"
+                  autocomplete="current-password"
+                  style="padding-right: 58px;"
+                  required
+                />
+                <button type="button" class="password-toggle-btn" data-action="toggle-password">
+                  ${state.showPassword ? 'Ẩn' : 'Hiện'}
+                </button>
+              </div>
+            </div>
+
+            <button type="submit" class="btn btn-primary auth-submit-btn" ${state.loginLoading ? 'disabled' : ''}>
+              ${state.loginLoading ? 'Đang kiểm tra...' : 'Đăng nhập'}
+            </button>
+          </form>
+
+          <div class="auth-footer">
+            <button type="button" class="btn btn-outline btn-sm" data-action="go-home">
+              ← Quay lại trang ôn luyện
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderDevicesView() {
+    if (!state.adminAuth) {
+      state.view = 'login';
+      renderLoginView();
+      return;
+    }
+
+    const q = state.devicesSearch.trim().toLowerCase();
+    const filtered = state.devicesLogs.filter((item) => {
+      if (!q) return true;
+      return (
+        (item.ip || '').toLowerCase().includes(q) ||
+        (item.deviceName || '').toLowerCase().includes(q) ||
+        (item.userAgent || '').toLowerCase().includes(q)
+      );
+    });
+
+    const uniqueIps = new Set(state.devicesLogs.map((l) => l.ip)).size;
+    const latestTime = state.devicesLogs[0] ? formatDateTime(state.devicesLogs[0].visitedAt) : 'Chưa có';
+
+    const sourceBadge =
+      state.devicesSource === 'vercel-persistent'
+        ? `<span class="tag ready">Lưu bền vững (Redis/KV)</span>`
+        : state.devicesSource === 'vercel-memory'
+        ? `<span class="tag warning">Vercel Memory (tạm thời)</span>`
+        : `<span class="tag">Local Browser</span>`;
+
+    const noticeHtml =
+      state.devicesSource === 'vercel-memory'
+        ? `<div class="devices-notice">
+             <strong>Lưu ý lưu trữ trên Vercel:</strong> Hệ thống đang ghi nhận IP &amp; thiết bị trực tiếp trên Serverless Function. Để lịch sử truy cập không bị reset khi Vercel tự ngủ sau thời gian không hoạt động, bạn có thể gắn thêm <strong>Upstash Redis / Vercel KV</strong> miễn phí (<code>KV_REST_API_URL</code> &amp; <code>KV_REST_API_TOKEN</code>) trong Environment Variables của Vercel.
+           </div>`
+        : '';
+
+    const rowsHtml = state.devicesLoading
+      ? `<tr><td colspan="4" style="text-align:center; padding:28px; color:var(--text-light);">Đang tải danh sách thiết bị...</td></tr>`
+      : filtered.length === 0
+      ? `<tr><td colspan="4" style="text-align:center; padding:28px; color:var(--text-light);">Chưa có dữ liệu thiết bị phù hợp.</td></tr>`
+      : filtered
+          .map(
+            (item, idx) => `
+              <tr>
+                <td style="width:60px; color:var(--text-light); font-weight:600;">${idx + 1}</td>
+                <td><span class="ip-badge">${escapeHtml(item.ip || 'Unknown')}</span></td>
+                <td>
+                  <div class="device-name-cell">${escapeHtml(item.deviceName || 'Thiết bị không xác định')}</div>
+                  ${item.userAgent ? `<span class="device-ua-sub" title="${escapeHtml(item.userAgent)}">${escapeHtml(item.userAgent)}</span>` : ''}
+                </td>
+                <td class="time-cell">${escapeHtml(formatDateTime(item.visitedAt))}</td>
+              </tr>
+            `
+          )
+          .join('');
+
+    mainContentEl.innerHTML = `
+      <div class="devices-header-card">
+        <div class="devices-toolbar">
+          <div class="practice-title">
+            <h2>Danh sách thiết bị đã truy cập</h2>
+            <p>Tài khoản quản trị: <strong>${escapeHtml(state.adminAuth.username)}</strong> • Theo dõi IP, tên thiết bị và thời gian truy cập</p>
+          </div>
+          <div class="stat-pills">
+            <span class="stat-pill mastered">Tổng lượt: ${state.devicesLogs.length}</span>
+            <span class="stat-pill good">Số IP khác nhau: ${uniqueIps}</span>
+            ${sourceBadge}
+          </div>
+        </div>
+
+        <div class="devices-search-row">
+          <input
+            type="text"
+            id="devices-search-input"
+            class="form-input devices-search-input"
+            placeholder="Tìm theo IP hoặc tên thiết bị..."
+            value="${escapeHtml(state.devicesSearch)}"
+          />
+          <div class="toolbar-controls">
+            <span style="font-size:0.8rem; color:var(--text-light);">Gần nhất: ${escapeHtml(latestTime)}</span>
+            <button type="button" class="btn btn-outline btn-sm" data-action="refresh-devices">
+              ↻ Làm mới
+            </button>
+            <button type="button" class="btn btn-warning-soft btn-sm" data-action="clear-devices">
+              🗑 Xóa lịch sử
+            </button>
+          </div>
+        </div>
+      </div>
+
+      ${noticeHtml}
+
+      <div class="devices-table-card">
+        <div class="devices-table-scroll">
+          <table class="devices-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>IP Address</th>
+                <th>Tên thiết bị</th>
+                <th>Thời gian truy cập</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
   function render() {
     renderSidebar();
+    renderTopbarActions();
     renderBreadcrumb();
     if (state.view === 'dashboard') {
       renderDashboard();
+    } else if (state.view === 'login') {
+      renderLoginView();
+    } else if (state.view === 'devices') {
+      renderDevicesView();
     } else {
       renderPracticeView();
     }
@@ -655,6 +1047,86 @@
       toggleMobileMenu(false);
       render();
       window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (action === 'open-login') {
+      state.view = state.adminAuth ? 'devices' : 'login';
+      state.loginError = '';
+      toggleMobileMenu(false);
+      render();
+      if (state.view === 'devices') fetchDeviceLogs();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (action === 'open-devices') {
+      if (!state.adminAuth) {
+        state.view = 'login';
+        render();
+        return;
+      }
+      state.view = 'devices';
+      toggleMobileMenu(false);
+      render();
+      fetchDeviceLogs();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (action === 'logout') {
+      state.adminAuth = null;
+      state.devicesLogs = [];
+      state.devicesFetchedOnce = false;
+      saveAdminAuth(null);
+      if (state.view === 'devices') state.view = 'dashboard';
+      render();
+      return;
+    }
+
+    if (action === 'toggle-password') {
+      const pwdInput = document.getElementById('login-password');
+      const currentVal = pwdInput ? pwdInput.value : '';
+      const userInput = document.getElementById('login-username');
+      const currentUser = userInput ? userInput.value : '';
+      state.showPassword = !state.showPassword;
+      renderLoginView();
+      const nextUser = document.getElementById('login-username');
+      const nextPwd = document.getElementById('login-password');
+      if (nextUser) nextUser.value = currentUser;
+      if (nextPwd) {
+        nextPwd.value = currentVal;
+        nextPwd.focus();
+      }
+      return;
+    }
+
+    if (action === 'refresh-devices') {
+      fetchDeviceLogs();
+      return;
+    }
+
+    if (action === 'clear-devices') {
+      if (!state.adminAuth) return;
+      (async () => {
+        if (window.location.protocol.startsWith('http')) {
+          try {
+            await fetch('/api/visits', {
+              method: 'DELETE',
+              headers: { Authorization: `Basic ${state.adminAuth.token}` }
+            });
+          } catch {
+            // Ignore network error
+          }
+        }
+        try {
+          localStorage.removeItem(LOCAL_LOGS_KEY);
+        } catch {
+          // Ignore storage error
+        }
+        state.devicesLogs = [];
+        renderDevicesView();
+      })();
       return;
     }
 
@@ -814,6 +1286,72 @@
     }
   });
 
-  // Initial render
+  document.addEventListener('submit', async (e) => {
+    if (!e.target || e.target.id !== 'admin-login-form') return;
+    e.preventDefault();
+    const form = e.target;
+    const username = (form.username.value || '').trim();
+    const password = form.password.value || '';
+
+    state.loginLoading = true;
+    state.loginError = '';
+    renderLoginView();
+
+    let loggedInOk = false;
+
+    if (window.location.protocol.startsWith('http')) {
+      try {
+        const res = await fetch('/api/visits', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'login', username, password })
+        });
+        if (res.ok) {
+          loggedInOk = true;
+        } else if (res.status === 401) {
+          state.loginLoading = false;
+          state.loginError = 'Tên đăng nhập hoặc mật khẩu không đúng.';
+          renderLoginView();
+          return;
+        }
+      } catch {
+        // Fallback check bên dưới khi chạy static thuần không có API
+      }
+    }
+
+    if (!loggedInOk) {
+      loggedInOk = username === FALLBACK_ADMIN_USER && password === FALLBACK_ADMIN_PASS;
+    }
+
+    state.loginLoading = false;
+    if (!loggedInOk) {
+      state.loginError = 'Tên đăng nhập hoặc mật khẩu không đúng.';
+      renderLoginView();
+      return;
+    }
+
+    const token = btoa(unescape(encodeURIComponent(`${username}:${password}`)));
+    state.adminAuth = { username, token };
+    saveAdminAuth(state.adminAuth);
+    state.view = 'devices';
+    render();
+    fetchDeviceLogs();
+  });
+
+  document.addEventListener('input', (e) => {
+    if (e.target && e.target.id === 'devices-search-input') {
+      state.devicesSearch = e.target.value;
+      const cursorPos = e.target.selectionStart;
+      renderDevicesView();
+      const inputEl = document.getElementById('devices-search-input');
+      if (inputEl) {
+        inputEl.focus();
+        inputEl.setSelectionRange(cursorPos, cursorPos);
+      }
+    }
+  });
+
+  // Initial render & ghi nhận thiết bị truy cập
   render();
+  recordVisitOncePerSession();
 })();
